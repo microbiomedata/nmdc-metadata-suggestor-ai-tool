@@ -23,13 +23,13 @@ from typing import Any
 import pytest
 from openai import OpenAI
 
-from nmdc_metadata_suggestor_ai_tool.llm_client import DEFAULT_GEMINI_MODEL, LLMClient
+from nmdc_metadata_suggestor_ai_tool.llm_client import DEFAULT_CBORG_MODEL, LLMClient
 from nmdc_metadata_suggestor_ai_tool.recommendation_pipeline import run_recommendation_pipeline
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 INTEGRATION_TIMEOUT = 120  # seconds
 INTEGRATION_MAX_TOKENS = 8192
-CBORG_MODEL = os.environ.get("CBORG_TEST_MODEL", DEFAULT_GEMINI_MODEL)
+CBORG_MODEL = os.environ.get("CBORG_TEST_MODEL", DEFAULT_CBORG_MODEL)
 
 
 def _load_fixture(filename: str) -> Any:
@@ -66,11 +66,13 @@ def test_cborg_pipeline_returns_field_guidance(requires_cborg: None) -> None:
     submitter should populate, with a reason. Suggested values are optional for
     this task, so the test does not require them.
     """
-    submission = _load_fixture("full_submission.json")
+    submission = _load_fixture("submission_response_multiple_sample_sets.json")
+    sample_set = _load_fixture("submission_sample_set.json")
     client = LLMClient(access_provider="cborg", model=CBORG_MODEL)
 
     result = run_recommendation_pipeline(
         submission_object=submission,
+        sample_set_object=sample_set,
         llm_client=client,
         max_tokens=INTEGRATION_MAX_TOKENS,
     )
