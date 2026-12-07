@@ -11,12 +11,8 @@ so use a dedicated key with just the Vertex AI User role. To limit what a misbeh
 agent could do with it, the sandbox can only reach *.googleapis.com.
 
 From .env this reads only E2B_API_KEY, VERTEX_PROJECT_ID and GCP_REGION, plus, with
---langfuse, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL and LANGFUSE_TRACING_ENVIRONMENT.
-
---langfuse traces the run to Langfuse from inside the sandbox. The secret key never
-enters the sandbox: run scripts/e2b_langfuse_secret.py once to store it in E2B, and
-E2B's egress proxy sets the real Authorization header on requests to the Langfuse host.
-The sandbox only gets a placeholder secret key.
+--langfuse, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL and LANGFUSE_TRACING_ENVIRONMENT
+and LANGFUSE_SECRET_KEY.
 
     uv run --extra e2b python scripts/e2b_agent_demo.py mapper \\
         --gcp-credentials ~/keys/nmdc-e2b-trial.json
@@ -48,9 +44,6 @@ INPUTS = {
 }
 # Vertex (regional endpoint + OAuth token exchange) and nothing else.
 ALLOWED_HOSTS = ["*.googleapis.com"]
-# Not a credential: the egress proxy replaces the Authorization header it ends up in.
-# The SDK just needs a non-empty value to turn tracing on.
-LANGFUSE_PLACEHOLDER_SECRET = "sk-lf-set-by-e2b-egress-proxy"
 SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 
@@ -58,6 +51,7 @@ def langfuse_setup(agent_env: dict[str, str], network: dict) -> str:
     """Point the sandbox at Langfuse and have the egress proxy add the real auth."""
     public_key = env_value("LANGFUSE_PUBLIC_KEY")
     base_url = env_value("LANGFUSE_BASE_URL")
+    secret_key = env_value("LANGFUSE_SECRET_KEY")
     if not public_key:
         sys.exit("--langfuse needs LANGFUSE_PUBLIC_KEY in .env or the shell.")
     host = urlparse(base_url).hostname
@@ -67,7 +61,7 @@ def langfuse_setup(agent_env: dict[str, str], network: dict) -> str:
     agent_env.update(
         {
         "LANGFUSE_PUBLIC_KEY": public_key,
-        "LANGFUSE_SECRET_KEY": LANGFUSE_PLACEHOLDER_SECRET,
+        "LANGFUSE_SECRET_KEY": secret_key,
         "LANGFUSE_BASE_URL": base_url.rstrip("/"),
         "LANGFUSE_TRACING_ENVIRONMENT": env_value("LANGFUSE_TRACING_ENVIRONMENT") or "local",
         }
