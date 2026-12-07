@@ -35,7 +35,7 @@ uv run --extra e2b python scripts/e2b_template.py --image IMAGE
 
 See [Maintaining the Docker image workflow](#maintaining-the-docker-image-workflow) for the full process.
 
-For code-only changes, `e2b_demo.py` can upload a fresh wheel, so the image only needs rebuilding when dependencies change.
+For dev/POC runs, rebuild and re-tag the template whenever code, skills, or dependencies change so sandboxes run directly from `/opt/nmdc/.venv` without building or installing a wheel on startup. For quick local iteration on `src/`, pass `--local-wheel` to `scripts/e2b_agent_demo.py` to overlay a fresh wheel without rebuilding the template.
 
 ## Maintaining the Docker image workflow
 
@@ -43,38 +43,41 @@ For code-only changes, `e2b_demo.py` can upload a fresh wheel, so the image only
 
 - **Base image:** built from [docker/e2b-agent-base.Dockerfile](../docker/e2b-agent-base.Dockerfile) on the Embed VM. It contains Python, the locked dependencies, the package, `.claude/skills/`, the bundled Claude CLI, and a warm ENVO cache.
 - **Registry:** a private `registry:2` container on the Embed VM, at `<VM_IP>:5000` (currently `10.138.0.4:5000`). It's only reachable inside the GCP network, so the image never leaves the VM. We don't use Artifact Registry because we don't have permissions for it.
-- **E2B template:** `nmdc-agent`, built by [scripts/e2b_template.py](../scripts/e2b_template.py) from the base image. Sandboxes use `nmdc-agent:default`. If the build fails, that tag is missing, and `Sandbox.create` returns `404: tag 'default' does not exist`.
+- **E2B template:** `nmdc-agent`, built and tagged by [scripts/e2b_template.py](../scripts/e2b_template.py) (wrapped by [scripts/deploy_e2b_dev.sh](../scripts/deploy_e2b_dev.sh)). Each deploy tags the template with both an immutable version (`v<pkg_version>-<git_sha>`) and moving tags (`dev` and `default`). `scripts/e2b_agent_demo.py` defaults to `nmdc-agent:dev` (or `$E2B_TEMPLATE`). If a build fails, its tags are not updated; if no build has ever succeeded, `Sandbox.create` returns `404: tag 'dev' does not exist`.
 
 ### When to rebuild
 
-| Change | Rebuild image + template? |
-|---|---|
-| Code in `src/` only | No: `e2b_demo.py` uploads a fresh wheel each run |
-| `pyproject.toml` / `uv.lock` (dependencies) | Yes |
-| `.claude/skills/` | Yes: skills are baked into the image |
-| Dockerfile, or the template's env/workdir | Yes |
+| Change | Dev / POC deployment | Quick local iteration |
+|---|---|---|
+| Code in `src/` | Yes (`make e2b-image` + `make e2b-template`) | Optional: pass `--local-wheel` to `e2b_agent_demo.py` |
+| `pyproject.toml` / `uv.lock` (dependencies) | Yes | Yes |
+| `.claude/skills/` | Yes: skills are baked into `/opt/nmdc/.claude/skills` | Yes |
+| Dockerfile, or the template's env/workdir | Yes | Yes |
 
-### Rebuilding
+### Rebuilding (versioned dev template)
 
-1. **On the Embed VM**, in the repo checkout (`~/nmdc-metadata-suggestor-ai-tool`), build and push with a **new tag**:
+[scripts/deploy_e2b_dev.sh](../scripts/deploy_e2b_dev.sh) computes `TAG=v<pyproject_version>-<git_short_sha>` automatically so E2B never reuses a stale cached Docker tag and every template build can be pinned or rolled back.
+
+1. **On the Embed VM**, in a clean repo checkout (`~/nmdc-metadata-suggestor-ai-tool`), build and push the versioned image:
    ```bash
    cd ~/nmdc-metadata-suggestor-ai-tool && git pull
-   VM_IP=$(hostname -I | awk '{print $1}')
-   TAG=v2   # bump each rebuild
-   docker build -f docker/e2b-agent-base.Dockerfile -t $VM_IP:5000/nmdc-agent-base:$TAG .
-   docker push $VM_IP:5000/nmdc-agent-base:$TAG
-   curl http://$VM_IP:5000/v2/nmdc-agent-base/tags/list   # confirm the tag is there
+   make e2b-image
+   # (auto-detects <VM_IP>:5000 on Linux and prints the TAG it pushed, e.g. v1.4.1-d222514)
    ```
-   Use a new tag each time instead of reusing one, so E2B doesn't keep building from a stale cached image.
-2. **On your machine**, rebuild the template:
+   *(If `E2B_API_KEY` and `E2B_API_URL` are also configured on the Embed VM, you can run `make e2b-deploy` there to do steps 1 and 2 in one command.)*
+2. **On your machine** (at the same git commit, or passing `TAG=<tag>`), build and tag the E2B template:
    ```bash
-   uv run --extra e2b python scripts/e2b_template.py --image 10.138.0.4:5000/nmdc-agent-base:$TAG
+   E2B_REGISTRY=10.138.0.4:5000 make e2b-template
+   # Or pin an explicit tag from step 1:
+   E2B_REGISTRY=10.138.0.4:5000 make e2b-template TAG=v1.4.1-d222514
    ```
-   It should end with `built template 'nmdc-agent': ...`.
-3. **Smoke test:**
+   It ends with `built template 'nmdc-agent' (tags=['v1.4.1-d222514', 'default', 'dev']): ...`.
+3. **Run the agent against the baked-in `/opt/nmdc/.venv`** (no wheel build or `uv pip install`):
    ```bash
-   uv run --extra e2b python scripts/e2b_demo.py --template nmdc-agent
+   uv run --extra e2b python scripts/e2b_agent_demo.py mapper \
+       --gcp-credentials ~/keys/nmdc-e2b-trial.json
    ```
+   To pin a specific template version instead of `nmdc-agent:dev`, pass `--template nmdc-agent:v1.4.1-d222514` or set `E2B_TEMPLATE` in `.env`. For quick local code edits without rebuilding the template, add `--local-wheel`.
 
 ### One-time VM setup (already done; redo if the VM is replaced)
 

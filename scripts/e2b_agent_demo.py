@@ -1,28 +1,36 @@
-"""E2B demo 2: run a real agentic pipeline (Claude Agent SDK on Vertex) in an E2B sandbox.
+"""E2B agent runner: run a real agentic pipeline (Claude Agent SDK on Vertex) in an E2B sandbox.
 
-Each run starts its own sandbox from the `nmdc-agent` template (build it first with
-scripts/e2b_template.py), installs a fresh wheel of this checkout over it, runs
-scripts/e2b_agent_worker.py, streams the agent's turns here, saves the result, and
-kills the sandbox (Ctrl+C included).
+Each run starts its own sandbox from a versioned `nmdc-agent` template (default
+`nmdc-agent:dev`, built via scripts/e2b_template.py or `make e2b-deploy-template`),
+runs scripts/e2b_agent_worker.py directly against the baked-in `/opt/nmdc/.venv`,
+streams the agent's turns here, saves the result, and kills the sandbox (Ctrl+C
+included).
+
+For fast local iteration on `src/` without rebuilding the template, pass
+`--local-wheel` to build a fresh wheel of this checkout and install it over the
+template's venv inside the sandbox.
 
 Credentials: the GCP service-account key you pass with --gcp-credentials is copied
 into this run's sandbox only, never into the template. The agent process can read it,
 so use a dedicated key with just the Vertex AI User role. To limit what a misbehaving
 agent could do with it, the sandbox can only reach *.googleapis.com.
 
-From .env this reads only E2B_API_KEY, VERTEX_PROJECT_ID and GCP_REGION, plus, with
---langfuse, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL and LANGFUSE_TRACING_ENVIRONMENT
+From .env this reads only E2B_API_KEY (plus optional E2B_API_URL / E2B_DOMAIN /
+E2B_SANDBOX_URL / E2B_TEMPLATE), VERTEX_PROJECT_ID and CLOUD_ML_REGION, plus, with
+--langfuse, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL, LANGFUSE_TRACING_ENVIRONMENT
 and LANGFUSE_SECRET_KEY.
 
     uv run --extra e2b python scripts/e2b_agent_demo.py mapper \\
         --gcp-credentials ~/keys/nmdc-e2b-trial.json
     uv run --extra e2b python scripts/e2b_agent_demo.py env-triad --langfuse \\
         --gcp-credentials ~/keys/nmdc-e2b-trial.json
+    uv run --extra e2b python scripts/e2b_agent_demo.py mapper --local-wheel \\
+        --gcp-credentials ~/keys/nmdc-e2b-trial.json
 """
-import ipaddress
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
@@ -60,18 +68,12 @@ def langfuse_setup(agent_env: dict[str, str], network: dict) -> str:
         sys.exit(f"LANGFUSE_BASE_URL must be an http URL, got {base_url!r}.")
     agent_env.update(
         {
-        "LANGFUSE_PUBLIC_KEY": public_key,
-        "LANGFUSE_SECRET_KEY": secret_key,
-        "LANGFUSE_BASE_URL": base_url.rstrip("/"),
-        "LANGFUSE_TRACING_ENVIRONMENT": env_value("LANGFUSE_TRACING_ENVIRONMENT") or "local",
+            "LANGFUSE_PUBLIC_KEY": public_key,
+            "LANGFUSE_SECRET_KEY": secret_key,
+            "LANGFUSE_BASE_URL": base_url.rstrip("/"),
+            "LANGFUSE_TRACING_ENVIRONMENT": env_value("LANGFUSE_TRACING_ENVIRONMENT") or "local",
         }
     )
-    try:
-        ipaddress.ip_address(host)
-        allow_entry = f"{host}/32"
-    except ValueError:
-        allow_entry = host
-
     network["allow_out"] = [*network["allow_out"], host]
     return host
 
@@ -85,7 +87,16 @@ def main() -> None:
         type=Path,
         help="service-account JSON to send to this sandbox (use a dedicated, scoped key)",
     )
-    parser.add_argument("--template", default="nmdc-agent")
+    parser.add_argument(
+        "--template",
+        default=None,
+        help="E2B template name[:tag] (default: $E2B_TEMPLATE or nmdc-agent:dev)",
+    )
+    parser.add_argument(
+        "--local-wheel",
+        action="store_true",
+        help="build and install a fresh wheel over the template venv (for local dev)",
+    )
     parser.add_argument("--timeout", type=int, default=900, help="sandbox lifetime (s)")
     parser.add_argument(
         "--langfuse",
@@ -93,8 +104,13 @@ def main() -> None:
         help="trace to Langfuse (run scripts/e2b_langfuse_secret.py once first)",
     )
     args = parser.parse_args()
+    template = args.template or env_value("E2B_TEMPLATE") or "nmdc-agent:dev"
 
     api_key = e2b_api_key()
+    for var in ("E2B_API_URL", "E2B_DOMAIN", "E2B_SANDBOX_URL"):
+        val = env_value(var)
+        if val and var not in os.environ:
+            os.environ[var] = val
     key_bytes = args.gcp_credentials.expanduser().read_bytes()
     project = env_value("VERTEX_PROJECT_ID") or json.loads(key_bytes).get("project_id")
     region = env_value("CLOUD_ML_REGION") or "us"
@@ -126,84 +142,96 @@ def main() -> None:
         langfuse_host = langfuse_setup(agent_env, network)
 
     start = time.time()
-    with tempfile.TemporaryDirectory() as tmp:
-        wheel = build_wheel(Path(tmp))
-        print(f"built {wheel.name} in {time.time() - start:.1f}s", flush=True)
+    wheel_bytes: bytes | None = None
+    wheel_name: str | None = None
+    if args.local_wheel:
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = build_wheel(Path(tmp))
+            wheel_name = wheel.name
+            wheel_bytes = wheel.read_bytes()
+        print(f"built {wheel_name} in {time.time() - start:.1f}s", flush=True)
 
-        sandbox = Sandbox.create(
-            template=args.template,
-            timeout=args.timeout,
-            api_key=api_key,
-            metadata={"purpose": "nmdc-e2b-agent-demo", "pipeline": args.pipeline},
-            network=network,
+    sandbox = Sandbox.create(
+        template=template,
+        timeout=args.timeout,
+        api_key=api_key,
+        metadata={
+            "purpose": "nmdc-e2b-agent-demo",
+            "pipeline": args.pipeline,
+            "template": template,
+            "local_wheel": str(args.local_wheel).lower(),
+        },
+        network=network,
+    )
+    sid = sandbox.sandbox_id
+    agent_env["NMDC_E2B_SANDBOX_ID"] = sid  # tagged on the Langfuse trace
+    log(sid, f"sandbox {sid} created from {template} in {time.time() - start:.1f}s")
+    log(sid, f"pipeline={args.pipeline} project={project} region={region}")
+    if langfuse_host:
+        log(sid, f"tracing to {langfuse_host}")
+    result = None
+    try:
+        input_file = INPUTS[args.pipeline]
+        sandbox.files.write(f"{REMOTE}/{input_file.name}", input_file.read_bytes())
+        sandbox.files.write(
+            f"{REMOTE}/worker.py", (REPO / "scripts" / "e2b_agent_worker.py").read_text()
         )
-        sid = sandbox.sandbox_id
-        agent_env["NMDC_E2B_SANDBOX_ID"] = sid  # tagged on the Langfuse trace
-        log(sid, f"sandbox {sid} created from {args.template} in {time.time() - start:.1f}s")
-        log(sid, f"pipeline={args.pipeline} project={project} region={region}")
-        if langfuse_host:
-            log(sid, f"tracing to {langfuse_host}")
-        result = None
-        try:
-            input_file = INPUTS[args.pipeline]
-            sandbox.files.write(f"{REMOTE}/{wheel.name}", wheel.read_bytes())
-            sandbox.files.write(f"{REMOTE}/{input_file.name}", input_file.read_bytes())
-            sandbox.files.write(
-                f"{REMOTE}/worker.py", (REPO / "scripts" / "e2b_agent_worker.py").read_text()
-            )
-            sandbox.files.write(f"{REMOTE}/gcp_credentials.json", key_bytes)
-            sandbox.commands.run(f"chmod 600 {REMOTE}/gcp_credentials.json")
+        sandbox.files.write(f"{REMOTE}/gcp_credentials.json", key_bytes)
+        sandbox.commands.run(f"chmod 600 {REMOTE}/gcp_credentials.json")
 
+        if wheel_bytes is not None and wheel_name is not None:
+            log(sid, f"installing local wheel {wheel_name} over {TEMPLATE_VENV} ...")
+            sandbox.files.write(f"{REMOTE}/{wheel_name}", wheel_bytes)
             sandbox.commands.run(
                 f"uv pip install --quiet --no-deps --reinstall "
-                f"--python {TEMPLATE_VENV} {REMOTE}/{wheel.name}",
+                f"--python {TEMPLATE_VENV} {REMOTE}/{wheel_name}",
                 user="root",
                 timeout=120,
                 on_stderr=lambda s: log(sid, s),
             )
-            if langfuse_host:
-                # Fail before any model spend if traces can't reach Langfuse via the proxy.
-                sandbox.commands.run(
-                    f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py probe-langfuse",
-                    envs=agent_env,
-                    timeout=60,
-                    on_stdout=lambda s: log(sid, s),
-                    on_stderr=lambda s: log(sid, s),
-                )
-            # Preflight with the agent's env: fail in seconds, before any model spend, if
-            # the ENVO cache or the package can't be loaded the way the agent will load it.
+        if langfuse_host:
+            # Fail before any model spend if traces can't reach Langfuse via the proxy.
             sandbox.commands.run(
-                f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py preflight",
-                cwd=APP,
+                f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py probe-langfuse",
                 envs=agent_env,
-                timeout=120,
+                timeout=60,
                 on_stdout=lambda s: log(sid, s),
                 on_stderr=lambda s: log(sid, s),
             )
-            log(sid, f"ready in {time.time() - start:.1f}s; starting agent ...")
+        # Preflight with the agent's env: fail in seconds, before any model spend, if
+        # the ENVO cache or the package can't be loaded the way the agent will load it.
+        sandbox.commands.run(
+            f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py preflight",
+            cwd=APP,
+            envs=agent_env,
+            timeout=120,
+            on_stdout=lambda s: log(sid, s),
+            on_stderr=lambda s: log(sid, s),
+        )
+        log(sid, f"ready in {time.time() - start:.1f}s; starting agent ...")
 
-            sandbox.commands.run(
-                f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py {args.pipeline} "
-                f"{REMOTE}/{input_file.name} {REMOTE}/result.json",
-                cwd=APP,
-                envs=agent_env,
-                timeout=args.timeout,
-                on_stdout=lambda s: log(sid, s),
-                on_stderr=lambda s: log(sid, s),
-            )
-        except CommandExitException as exc:
-            log(sid, f"command failed (exit {exc.exit_code})")
-        except KeyboardInterrupt:
-            log(sid, "interrupted")
-        finally:
-            # The worker writes result.json even when the pipeline fails, so fetch it
-            # either way: it holds the agent's raw answer, which dies with the sandbox.
-            try:
-                result = json.loads(sandbox.files.read(f"{REMOTE}/result.json"))
-            except Exception:  # noqa: BLE001 - no result is a normal outcome here
-                log(sid, "no result.json to fetch")
-            sandbox.kill()
-            log(sid, f"sandbox killed (key gone with it); total {time.time() - start:.1f}s")
+        sandbox.commands.run(
+            f"{TEMPLATE_VENV}/bin/python {REMOTE}/worker.py {args.pipeline} "
+            f"{REMOTE}/{input_file.name} {REMOTE}/result.json",
+            cwd=APP,
+            envs=agent_env,
+            timeout=args.timeout,
+            on_stdout=lambda s: log(sid, s),
+            on_stderr=lambda s: log(sid, s),
+        )
+    except CommandExitException as exc:
+        log(sid, f"command failed (exit {exc.exit_code})")
+    except KeyboardInterrupt:
+        log(sid, "interrupted")
+    finally:
+        # The worker writes result.json even when the pipeline fails, so fetch it
+        # either way: it holds the agent's raw answer, which dies with the sandbox.
+        try:
+            result = json.loads(sandbox.files.read(f"{REMOTE}/result.json"))
+        except Exception:  # noqa: BLE001 - no result is a normal outcome here
+            log(sid, "no result.json to fetch")
+        sandbox.kill()
+        log(sid, f"sandbox killed (key gone with it); total {time.time() - start:.1f}s")
 
     if result is not None:
         OUT_DIR.mkdir(parents=True, exist_ok=True)

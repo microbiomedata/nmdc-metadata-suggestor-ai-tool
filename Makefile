@@ -9,7 +9,7 @@
 # Background: docs/makefile-phony.md.
 FILE_TARGETS =
 
-.PHONY: help all-install prod-install dev-install test test-integration lint check-phony format security check-deps clean validate-doi classify-doi classify-fixture get-abstract get-abstracts litellm
+.PHONY: help all-install prod-install dev-install test test-integration lint check-phony format security check-deps clean validate-doi classify-doi classify-fixture get-abstract get-abstracts litellm e2b-image e2b-template e2b-deploy
 
 help: ## Show this help message
 	@echo "Usage: make [target]"
@@ -86,3 +86,13 @@ litellm: ## Run a local LiteLLM proxy (Anthropic-compatible) for testing non-Cla
 	set -a && . ./.env && set +a && \
 	LITELLM_MASTER_KEY=$${LITELLM_MASTER_KEY:-sk-local-litellm} \
 	uvx --from 'litellm[proxy]' --with google-auth litellm --config deploy/litellm/config.yaml --port $${PORT:-4000}
+
+e2b-image: ## Build & push versioned E2B base image on the Embed VM (E2B_REGISTRY=10.138.0.4:5000 [TAG=...])
+	./scripts/deploy_e2b_dev.sh --image-only $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG)) $(if $(ALLOW_DIRTY),--allow-dirty)
+
+e2b-template: ## Build & tag versioned E2B template from pushed image (E2B_REGISTRY=10.138.0.4:5000 [TAG=...])
+	./scripts/deploy_e2b_dev.sh --template-only $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG))
+
+e2b-deploy: ## Build/push Docker base image and build/tag E2B template in one step (E2B_REGISTRY=...)
+	./scripts/deploy_e2b_dev.sh $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG)) $(if $(ALLOW_DIRTY),--allow-dirty)
+

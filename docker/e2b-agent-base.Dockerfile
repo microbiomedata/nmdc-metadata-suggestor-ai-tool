@@ -41,6 +41,6 @@ print(subprocess.run([str(cli), '--version'], check=True, capture_output=True, t
 RUN python -c "from oaklib import get_adapter; get_adapter('sqlite:obo:envo'); print('ENVO cache warm')" \
     && find /opt/nmdc/data -name '*.gz' -delete
 
-# Code and venv: readable by the sandbox user, writable only by root (used for the
-# fresh-wheel install). The pystow/ENVO cache must stay writable.
+# Code and venv: readable by the sandbox user, writable only by root (only touched
+# when e2b_agent_demo.py --local-wheel is used). The pystow/ENVO cache stays writable.
 RUN chmod -R a+rX /opt/nmdc && chmod -R a+rwX /opt/nmdc/data

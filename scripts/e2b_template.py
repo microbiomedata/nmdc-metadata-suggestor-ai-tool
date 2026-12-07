@@ -9,10 +9,10 @@ optionally a fresh wheel of the package):
   - the Claude Code CLI, which claude-agent-sdk ships as a bundled binary
   - a warmed ENVO cache, so env-triad lookups don't download the ontology per run
 
-Dependencies are installed by Docker, not in E2B build steps: Our current self-hosted E2B deployment runs out of build filesystem
-space while installing dependencies. min_free_disk_mb requests free
-space after the build, not installation-time workspace. Preinstalling
-dependencies in the Docker image avoids that failing installation step.
+Dependencies are installed by Docker, not in E2B build steps: our current self-hosted
+E2B deployment runs out of build filesystem space while installing dependencies.
+min_free_disk_mb requests free space after the build, not installation-time workspace.
+Preinstalling dependencies in the Docker image avoids that failing installation step.
 
 No credentials go into the template. Every sandbox started from it can read all of
 it. The GCP service-account key passed here is only used by E2B to pull the image.
@@ -21,14 +21,14 @@ Usage:
     # 1. build + push the base image (rebuild after changing deps or code)
     docker build --platform linux/amd64 -f docker/e2b-agent-base.Dockerfile -t IMAGE .
     docker push IMAGE
-    # 2. build the E2B template from it
+    # 2. build + tag the E2B template from it
+    uv run --extra e2b python scripts/e2b_template.py --image IMAGE --tag v1.4.1-abc1234 --tag dev
     uv run --extra e2b python scripts/e2b_template.py --image IMAGE --gcp-key key.json
-    uv run --extra e2b python scripts/e2b_template.py --image IMAGE --name nmdc-agent-dev
 
-IMAGE is an Artifact Registry path, e.g.
-REGION-docker.pkg.dev/PROJECT/REPO/nmdc-agent-base:TAG. --gcp-key defaults to
-$E2B_GCP_KEY_FILE; omit both for a public image. Code-only changes can skip both
-steps: e2b_demo.py can upload a fresh wheel over the baked-in package.
+IMAGE is an Artifact Registry or private registry path, e.g.
+10.138.0.4:5000/nmdc-agent-base:TAG or REGION-docker.pkg.dev/PROJECT/REPO/nmdc-agent-base:TAG.
+--gcp-key defaults to $E2B_GCP_KEY_FILE; omit both for a public/VPC-local image.
+Pass --tag (repeatable) to assign versioned and moving tags (e.g. --tag v1.4.1-abc1234 --tag dev).
 """
 
 import argparse
@@ -144,7 +144,17 @@ def main() -> None:
         default=os.environ.get("E2B_GCP_KEY_FILE"),
         help="service-account JSON with Artifact Registry read access (default $E2B_GCP_KEY_FILE)",
     )
-    parser.add_argument("--name", default="nmdc-agent", help="template name")
+    parser.add_argument(
+        "--name",
+        default="nmdc-agent",
+        help="template name or name:tag (default: nmdc-agent)",
+    )
+    parser.add_argument(
+        "--tag",
+        dest="tags",
+        action="append",
+        help="tag to assign to the template build (repeatable, e.g. --tag v1.4.1 --tag dev)",
+    )
     parser.add_argument("--cpu", type=int, default=2)
     parser.add_argument("--memory-mb", type=int, default=4096)
     parser.add_argument(
@@ -161,10 +171,15 @@ def main() -> None:
     api_key = os.environ.get("E2B_API_KEY") or dotenv_values(REPO / ".env").get("E2B_API_KEY")
     if not api_key:
         sys.exit("E2B_API_KEY is not set (add it to .env or export it).")
+    for var in ("E2B_API_URL", "E2B_DOMAIN", "E2B_SANDBOX_URL"):
+        val = os.environ.get(var) or dotenv_values(REPO / ".env").get(var)
+        if val and var not in os.environ:
+            os.environ[var] = val
 
     info = Template.build(
         build_template_no_docker() if args.no_docker else build_template(args.image, args.gcp_key),
         args.name,
+        tags=args.tags,
         cpu_count=args.cpu,
         memory_mb=args.memory_mb,
         min_free_disk_mb=args.min_free_disk_mb,
@@ -172,7 +187,7 @@ def main() -> None:
         on_build_logs=default_build_logger(),
         api_key=api_key,
     )
-    print(f"built template {args.name!r}: {info}")
+    print(f"built template {args.name!r} (tags={info.tags}): {info}")
 
 
 if __name__ == "__main__":
