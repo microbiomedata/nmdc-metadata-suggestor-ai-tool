@@ -55,7 +55,7 @@ def langfuse_setup(agent_env: dict[str, str], network: dict) -> str:
     if not public_key:
         sys.exit("--langfuse needs LANGFUSE_PUBLIC_KEY in .env or the shell.")
     host = urlparse(base_url).hostname
-    if not host or urlparse(base_url).scheme != "http":
+    if not host or urlparse(base_url).scheme != "https":
         # The proxy only injects secrets into HTTP requests.
         sys.exit(f"LANGFUSE_BASE_URL must be an http URL, got {base_url!r}.")
     agent_env.update(
@@ -72,7 +72,7 @@ def langfuse_setup(agent_env: dict[str, str], network: dict) -> str:
     except ValueError:
         allow_entry = host
 
-    network["allow_out"] = [*network["allow_out"], f"{host}/32"]
+    network["allow_out"] = [*network["allow_out"], host]
     return host
 
 
@@ -97,7 +97,7 @@ def main() -> None:
     api_key = e2b_api_key()
     key_bytes = args.gcp_credentials.expanduser().read_bytes()
     project = env_value("VERTEX_PROJECT_ID") or json.loads(key_bytes).get("project_id")
-    region = env_value("GCP_REGION") or "us-east5"
+    region = env_value("CLOUD_ML_REGION") or "us"
     if not project:
         sys.exit("No Vertex project: set VERTEX_PROJECT_ID or use a key with project_id.")
 
@@ -142,7 +142,7 @@ def main() -> None:
         log(sid, f"sandbox {sid} created from {args.template} in {time.time() - start:.1f}s")
         log(sid, f"pipeline={args.pipeline} project={project} region={region}")
         if langfuse_host:
-            log(sid, f"tracing to {langfuse_host} (auth added by the E2B egress proxy)")
+            log(sid, f"tracing to {langfuse_host}")
         result = None
         try:
             input_file = INPUTS[args.pipeline]
