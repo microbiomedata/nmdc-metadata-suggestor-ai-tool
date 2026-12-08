@@ -9,7 +9,7 @@
 # Background: docs/makefile-phony.md.
 FILE_TARGETS =
 
-.PHONY: help all-install prod-install dev-install test test-integration lint check-phony format security check-deps clean validate-doi classify-doi classify-fixture get-abstract get-abstracts
+.PHONY: help all-install prod-install dev-install test test-integration lint check-phony format security check-deps clean validate-doi classify-doi classify-fixture get-abstract get-abstracts litellm e2b-image e2b-template e2b-deploy agent-service
 
 help: ## Show this help message
 	@echo "Usage: make [target]"
@@ -81,3 +81,22 @@ get-abstract: ## Fetch abstract for a DOI (usage: make get-abstract DOI=10.1038/
 
 get-abstracts: ## Fetch abstracts for all publication DOIs in the fixture
 	$(DOI_CLI) get-abstracts
+
+litellm: ## Run a local LiteLLM proxy (Anthropic-compatible) for testing non-Claude models in agentic() (PORT=4000)
+	set -a && . ./.env && set +a && \
+	LITELLM_MASTER_KEY=$${LITELLM_MASTER_KEY:-sk-local-litellm} \
+	uvx --from 'litellm[proxy]' --with google-auth litellm --config deploy/litellm/config.yaml --port $${PORT:-4000}
+
+e2b-image: ## Build & push versioned E2B base image on the Embed VM (E2B_REGISTRY=10.138.0.4:5000 [TAG=...])
+	./scripts/deploy_e2b_dev.sh --image-only $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG)) $(if $(ALLOW_DIRTY),--allow-dirty)
+
+e2b-template: ## Build & tag versioned E2B template from pushed image (E2B_REGISTRY=10.138.0.4:5000 [TAG=...])
+	./scripts/deploy_e2b_dev.sh --template-only $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG))
+
+e2b-deploy: ## Build/push Docker base image and build/tag E2B template in one step (E2B_REGISTRY=...)
+	./scripts/deploy_e2b_dev.sh $(if $(E2B_REGISTRY),--registry $(E2B_REGISTRY)) $(if $(TAG),--tag $(TAG)) $(if $(ALLOW_DIRTY),--allow-dirty)
+
+agent-service: ## Run the FastAPI E2B agent service locally (PORT=8000)
+	uv run uvicorn nmdc_metadata_suggestor_ai_tool.agent_service.app:app --host 127.0.0.1 --port $${PORT:-8000}
+
+
