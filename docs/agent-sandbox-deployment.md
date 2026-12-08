@@ -105,6 +105,61 @@ cd ~/e2b && docker compose up -d   # bring E2B back after the Docker restart
 - Don't make the registry reachable outside the VPC. Keep port 5000 closed in the GCP firewall.
 - Every sandbox can read everything in the image. [.dockerignore](../.dockerignore) keeps `.env` and key files out. Build from a clean checkout.
 
+## Running the Agent Service in the Embed VPC
+
+[src/nmdc_metadata_suggestor_ai_tool/agent_service/](../src/nmdc_metadata_suggestor_ai_tool/agent_service/) exposes the E2B sandbox runner behind FastAPI endpoints (`POST /pipelines/mapper`, `POST /pipelines/env-triad`, `POST /pipelines/recommendation`, `POST /pipelines/agentic`, and `GET /healthz`).
+
+### 1. Build & run the service container in the same VPC
+
+Pass `E2B_API_KEY`, `E2B_API_URL`, and a dedicated Vertex-only service account key (`GOOGLE_APPLICATION_CREDENTIALS` or `VERTEX_CREDENTIALS_JSON`) via environment variables:
+
+```bash
+docker build -f docker/agent-service.Dockerfile -t nmdc-agent-service:dev .
+
+docker run -d --restart=unless-stopped --name nmdc-agent-service \
+  -p 127.0.0.1:8000:8000 \
+  -v /path/to/dedicated-vertex-sa.json:/run/secrets/vertex-sa.json:ro \
+  -e E2B_API_KEY="$E2B_API_KEY" \
+  -e E2B_API_URL="http://10.138.0.4:3000" \
+  -e E2B_TEMPLATE="nmdc-agent:dev" \
+  -e GOOGLE_APPLICATION_CREDENTIALS="/run/secrets/vertex-sa.json" \
+  -e CLOUD_ML_REGION="us" \
+  nmdc-agent-service:dev
+```
+
+*(Bind to `127.0.0.1:8000` or the VM's internal VPC IP so the unauthenticated dev endpoint is never exposed to the public internet.)*
+
+### 2. Call the endpoints
+
+```bash
+# Health check
+curl -s http://127.0.0.1:8000/healthz
+
+# Run the non-agentic env-triad recommendation function
+curl -s -X POST http://127.0.0.1:8000/pipelines/env-triad \
+  -H "Content-Type: application/json" \
+  -d '{"submission_object": {...}, "sample_set_object": {...}, "interface_names":["soil"]}' \
+  | jq
+
+# Run the non-agentic recommendation pipeline
+curl -s -X POST http://127.0.0.1:8000/pipelines/recommendation \
+  -H "Content-Type: application/json" \
+  -d '{"submission_object": {...}, "sample_set_object": {...}, "interface_name":"soil"}' \
+  | jq
+
+# Run the agentic metadata suggestion flow
+curl -s -X POST http://127.0.0.1:8000/pipelines/agentic \
+  -H "Content-Type: application/json" \
+  -d '{"submission": {...}, "sample_set": {...}}' \
+  | jq
+
+# Run mapper
+curl -s -X POST http://127.0.0.1:8000/pipelines/mapper \
+  -H "Content-Type: application/json" \
+  -d '{"files":[{"filename":"samples.csv","content":"samp_name\ns1\n"}],"mixs_extensions":["water"]}' \
+  | jq
+```
+
 ## Current status
 
 | Item | Status |

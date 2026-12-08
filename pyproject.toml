@@ -40,6 +40,8 @@ dependencies = [
     "defusedxml>=0.7.1",
     "RestrictedPython>=7.0",
     "e2b>=2.63.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.34.0",
 ]
 
 [project.urls]
@@ -61,6 +63,7 @@ dev = [
     "ruff>=0.3.0",
     "mypy>=1.8.0",
     "responses>=0.25.0",
+    "httpx>=0.27.0",
     "types-requests>=2.31.0",
     "types-defusedxml>=0.7.0.20260504",
 ]
@@ -107,7 +110,7 @@ disallow_untyped_defs = true
 #
 # other deps are here because of security vulnerabilities in their dependencies, 
 # though they are not used directly by this project (DEP002 false positives).
-DEP002 = ["nmdc-submission-schema", "pydantic-settings", "python-multipart", "starlette"]
+DEP002 = ["nmdc-submission-schema", "python-multipart", "starlette", "uvicorn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

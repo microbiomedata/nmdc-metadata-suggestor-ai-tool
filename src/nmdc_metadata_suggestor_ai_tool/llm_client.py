@@ -636,7 +636,7 @@ class ConversationManager:
 
         """
         model = (
-            "claude-opus-4-6"  # A/B via LiteLLM proxy; was "gemini-3.8-flash"
+            "claude-opus-5-5"  # A/B via LiteLLM proxy; was "gemini-3.8-flash"
             if self.llm_client.access_provider == "gcp"
             else self.llm_client.model
         )
