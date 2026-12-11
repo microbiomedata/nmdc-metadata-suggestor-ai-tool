@@ -39,6 +39,13 @@ dependencies = [
     "oaklib>=0.7.4,<0.8",
     "defusedxml>=0.7.1",
     "RestrictedPython>=7.0",
+    "anyio>=4.14.2", # (security vulnerability pin)
+    "pyasn1>=0.6.5", # (security vulnerability pin)
+    "mcp>=1.30.0", # (security vulnerability pin)
+    "cryptography>=50.0.0", # (security vulnerability pin)
+    "urllib3>=2.8.0", # (security vulnerability pin)
+    "pyjwt>=2.15.0", # (security vulnerability pin)
+    "setuptools>=84.1.0", # (security vulnerability pin)
 ]
 
 [project.urls]
@@ -101,7 +108,19 @@ disallow_untyped_defs = true
 #
 # other deps are here because of security vulnerabilities in their dependencies, 
 # though they are not used directly by this project (DEP002 false positives).
-DEP002 = ["nmdc-submission-schema", "pydantic-settings", "python-multipart", "starlette"]
+DEP002 = [
+    "nmdc-submission-schema",
+    "pydantic-settings",
+    "python-multipart",
+    "starlette",
+    "anyio",
+    "pyasn1",
+    "mcp",
+    "cryptography",
+    "urllib3",
+    "pyjwt",
+    "setuptools",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
