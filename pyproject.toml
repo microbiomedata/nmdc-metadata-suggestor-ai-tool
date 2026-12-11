@@ -28,9 +28,9 @@ dependencies = [
     "pydantic-settings>=2.14.2",
     "python-multipart>=0.0.30",
     "starlette>=1.2.0",
-    "langfuse==5.2.0",
-    "opentelemetry-sdk==1.45.2",
-    "openinference-instrumentation-claude-agent-sdk==0.1.32",
+    "langfuse==5.3.0",
+    "opentelemetry-sdk==1.46.1",
+    "openinference-instrumentation-claude-agent-sdk==0.1.33",
     # ENVO lookups for the env triad. Ships the semantic-sql adapter used by
     # envo.py; the ontology itself is fetched and cached on first use.
     # BBOP sqlite S3 bucket at https://s3.amazonaws.com/bbop-sqlite/ was
