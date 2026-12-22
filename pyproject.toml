@@ -46,6 +46,7 @@ dependencies = [
     "urllib3>=2.8.0", # (security vulnerability pin)
     "pyjwt>=2.15.0", # (security vulnerability pin)
     "setuptools>=84.1.0", # (security vulnerability pin)
+    "docutils>=0.23.1"
 ]
 
 [project.urls]
@@ -120,6 +121,7 @@ DEP002 = [
     "urllib3",
     "pyjwt",
     "setuptools",
+    "docutils",
 ]
 
 [tool.pytest.ini_options]
