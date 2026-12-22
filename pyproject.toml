@@ -133,3 +133,15 @@ markers = [
     "integration: hits real external APIs (deselect with -m 'not integration')",
 ]
 addopts = "-m 'not integration'"
+
+[tool.uv]
+# sphinx <9.2 (pulled in transitively by linkml -> sphinx-click on Python 3.12)
+# caps docutils<0.23, while sphinx 9.2 requires Python >=3.13. Override so we
+# keep linkml>=1.11.1 and patched docutils>=0.23.1 on Python 3.12.
+#
+# When/how to remove: once `requires-python` is bumped to ">=3.13" (or if
+# linkml/sphinx-click drops its sphinx<9.2 constraint on 3.12), delete this
+# [tool.uv] section and run `uv lock && uv sync`.
+override-dependencies = [
+    "docutils>=0.23.1",
+]
